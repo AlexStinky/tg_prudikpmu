@@ -58,3 +58,16 @@ subscription_expired_title: |
   Unfortunately, your subscription was not renewed and your access has been suspended.
   You can renew your subscription at any time using the bot menu!
 
+subscription_forever: 'Forever ∞'
+
+subscription_granted_title: |
+  🎉 <b>You have been granted access to the private channel!</b>
+  
+  📅 Valid until: <b>${expiresAt}</b>
+  
+  🔗 <b>Your personal invite link:</b>
+  ${inviteLink}
+  
+  <i>Please note: this link is one-time use and intended only for you.</i>
+
+

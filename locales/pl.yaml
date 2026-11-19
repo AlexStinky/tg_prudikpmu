@@ -58,3 +58,16 @@ subscription_expired_title: |
   Niestety subskrypcja nie została odnowiona, a dostęp do kanału został zawieszony.
   Możesz wznowić subskrypcję w dowolnym momencie w menu bota!
 
+subscription_forever: 'Na zawsze ∞'
+
+subscription_granted_title: |
+  🎉 <b>Otrzymałeś dostęp do kanału prywatnego!</b>
+  
+  📅 Ważność do: <b>${expiresAt}</b>
+  
+  🔗 <b>Twój osobisty link do dołączenia:</b>
+  ${inviteLink}
+  
+  <i>Uwaga: link jest jednorazowy i przeznaczony wyłącznie dla Ciebie.</i>
+
+

@@ -20,8 +20,20 @@ const formatDate = (date) => {
     return moment(date).format('DD.MM.YYYY HH:mm');
 };
 
+const formatExpiresAt = (date, lang = 'ru') => {
+    if (!date) {
+        try {
+            return i18n.t(lang, 'subscription_forever') || 'Навсегда ∞';
+        } catch (e) {
+            return 'Навсегда ∞';
+        }
+    }
+    return moment(date).format('DD.MM.YYYY HH:mm');
+};
+
 const start = (lang, user, message_id = null) => {
     const isSubscribed = user && user.subscriptionStatus === 'active';
+    const isForever = isSubscribed && !user.subscriptionExpiresAt;
 
     let inline_keyboard = [];
 
@@ -30,10 +42,12 @@ const start = (lang, user, message_id = null) => {
             text: i18n.t(lang, 'status_button'),
             callback_data: 'sub_status'
         }]);
-        inline_keyboard.push([{
-            text: i18n.t(lang, 'renew_button'),
-            callback_data: 'sub_pay'
-        }]);
+        if (!isForever) {
+            inline_keyboard.push([{
+                text: i18n.t(lang, 'renew_button'),
+                callback_data: 'sub_pay'
+            }]);
+        }
     } else {
         inline_keyboard.push([{
             text: i18n.t(lang, 'subscribe_button'),
@@ -64,26 +78,30 @@ const start = (lang, user, message_id = null) => {
 
 const subscriptionStatus = (lang, user, message_id = null) => {
     const isSubscribed = user && user.subscriptionStatus === 'active';
+    const isForever = isSubscribed && !user.subscriptionExpiresAt;
     let textContent = '';
 
     if (isSubscribed) {
         textContent = i18n.t(lang, 'subscription_status_active', {
-            expiresAt: formatDate(user.subscriptionExpiresAt)
+            expiresAt: formatExpiresAt(user.subscriptionExpiresAt, lang)
         });
     } else {
         textContent = i18n.t(lang, 'subscription_status_none');
     }
 
-    const inline_keyboard = [
-        [{
+    const inline_keyboard = [];
+
+    if (!isForever) {
+        inline_keyboard.push([{
             text: isSubscribed ? i18n.t(lang, 'renew_button') : i18n.t(lang, 'subscribe_button'),
             callback_data: 'sub_pay'
-        }],
-        [{
-            text: i18n.t(lang, 'back_button'),
-            callback_data: 'cancel'
-        }]
-    ];
+        }]);
+    }
+
+    inline_keyboard.push([{
+        text: i18n.t(lang, 'back_button'),
+        callback_data: 'cancel'
+    }]);
 
     return {
         type: message_id ? 'edit_text' : 'text',
@@ -123,7 +141,27 @@ const subscriptionActivated = (lang, expiresAt, inviteLink) => {
     return {
         type: 'text',
         text: i18n.t(lang, 'subscription_activated_title', {
-            expiresAt: formatDate(expiresAt),
+            expiresAt: formatExpiresAt(expiresAt, lang),
+            inviteLink: inviteLink ? `<a href="${inviteLink}">${inviteLink}</a>` : '<i>(Перевірте налаштування каналу)</i>'
+        }),
+        extra: {
+            reply_markup: {
+                inline_keyboard: inviteLink ? [
+                    [{
+                        text: '➡️ Перейти в канал',
+                        url: inviteLink
+                    }]
+                ] : []
+            }
+        }
+    };
+};
+
+const subscriptionGranted = (lang, expiresAt, inviteLink) => {
+    return {
+        type: 'text',
+        text: i18n.t(lang, 'subscription_granted_title', {
+            expiresAt: formatExpiresAt(expiresAt, lang),
             inviteLink: inviteLink ? `<a href="${inviteLink}">${inviteLink}</a>` : '<i>(Перевірте налаштування каналу)</i>'
         }),
         extra: {
@@ -208,11 +246,14 @@ const chooseLanguage = (lang, message_id = null) => {
 
 module.exports = {
     text,
+    formatDate,
+    formatExpiresAt,
     start,
     subscriptionStatus,
     checkoutLink,
     chooseLanguage,
     subscriptionActivated,
+    subscriptionGranted,
     subscriptionExpiringReminder,
     subscriptionExpired
 };

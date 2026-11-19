@@ -36,7 +36,7 @@ class SchedulerService {
             // 2. Ищем пользователей, у кого подписка истекает скоро (за 3 дня или за 1 день)
             const activeUsers = await userDBService.getAll({
                 subscriptionStatus: 'active',
-                subscriptionExpiresAt: { $gt: now }
+                subscriptionExpiresAt: { $ne: null, $gt: now }
             });
 
             for (const user of activeUsers) {

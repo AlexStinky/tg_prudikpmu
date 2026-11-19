@@ -1,8 +1,10 @@
+const moment = require('moment');
 const messages = require('./messages');
 
 const { sender } = require('../services/sender');
 const { userDBService } = require('../services/db');
 const { stripeService } = require('../services/stripe');
+const { subscriptionService } = require('../services/subscription');
 
 const ADMINS = process.env.ADMINS ? process.env.ADMINS.split(',') : [];
 
@@ -88,21 +90,172 @@ const commands = async (ctx, next) => {
             }
 
             if (user && (user.isAdmin || ADMINS.includes(String(user.chat_id)))) {
-                if (match[0] === '/admin') {
-                    const check = await userDBService.get({
+                const cmd = match[0].toLowerCase();
+
+                if (cmd === '/admin') {
+                    if (!match[1]) {
+                        await ctx.reply('Використання: /admin <chat_id|username>');
+                    } else {
+                        const targetParam = match[1].replace(/^@/, '');
+                        const check = await userDBService.get({
+                            $or: [
+                                { chat_id: targetParam },
+                                { username: new RegExp(`^${targetParam.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') }
+                            ]
+                        });
+
+                        if (check) {
+                            check.isAdmin = (user.chat_id === check.chat_id) ?
+                                true : !check.isAdmin;
+
+                            await userDBService.update({ chat_id: check.chat_id }, check);
+                            await ctx.reply(`Статус адміністратора для ${check.username || check.chat_id}: ${check.isAdmin ? '✅' : '❌'}`);
+                        } else {
+                            await ctx.reply(`Користувача ${targetParam} не знайдено.`);
+                        }
+                    }
+                } else if (['/grant', '/give', '/access'].includes(cmd)) {
+                    const reply = message.reply_to_message;
+                    const replyUser = reply && (reply.forward_from || reply.from);
+
+                    const MONTH_VARIANTS = ['month', 'm', '1m', '30', '30d', 'месяц', 'місяць', '1місяць', '1месяц'];
+                    const FOREVER_VARIANTS = ['forever', 'inf', 'infinity', 'perm', 'permanent', 'навсегда', 'назавжди', 'вечно', 'вічність'];
+
+                    let targetIdentifier = null;
+                    let durationArg = null;
+
+                    if (match[1]) {
+                        const arg1Lower = match[1].toLowerCase();
+                        if (replyUser && (MONTH_VARIANTS.includes(arg1Lower) || FOREVER_VARIANTS.includes(arg1Lower))) {
+                            targetIdentifier = String(replyUser.id);
+                            durationArg = arg1Lower;
+                        } else {
+                            targetIdentifier = match[1];
+                            if (match[2]) {
+                                durationArg = match[2].toLowerCase();
+                            }
+                        }
+                    } else if (replyUser) {
+                        targetIdentifier = String(replyUser.id);
+                    }
+
+                    if (!targetIdentifier) {
+                        await ctx.replyWithHTML(
+                            `📖 <b>Команда выдачи доступа:</b>\n` +
+                            `<code>/grant &lt;@username|id&gt; &lt;month|forever&gt;</code>\n\n` +
+                            `<b>Варианты срока:</b>\n` +
+                            `• <code>month</code> (или <i>месяц, місяць, 30</i>) — на 1 месяц (30 дней)\n` +
+                            `• <code>forever</code> (или <i>навсегда, назавжди</i>) — навсегда\n\n` +
+                            `<b>Примеры:</b>\n` +
+                            `• <code>/grant @username month</code>\n` +
+                            `• <code>/grant @username forever</code>\n` +
+                            `• <code>/grant 123456789 forever</code>\n` +
+                            `• <code>/grant @username</code> — выбрать срок кнопками\n\n` +
+                            `<i>Также работают: /give, /access</i>\n` +
+                            `<i>Для отзыва доступа: /revoke &lt;@username|id&gt;</i>`
+                        );
+                        return next();
+                    }
+
+                    const cleanTarget = targetIdentifier.replace(/^@/, '').trim();
+                    let targetUser = await userDBService.get({
                         $or: [
-                            { chat_id: match[1] },
-                            { username: match[1] }
+                            { chat_id: cleanTarget },
+                            { username: new RegExp(`^${cleanTarget.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') }
                         ]
                     });
 
-                    if (check) {
-                        check.isAdmin = (user.chat_id === check.chat_id) ?
-                            true : !check.isAdmin;
-
-                        await userDBService.update({ chat_id: check.chat_id }, check);
-                        await ctx.reply(`Статус адміністратора для ${check.username || check.chat_id}: ${check.isAdmin ? '✅' : '❌'}`);
+                    if (!targetUser && /^\d+$/.test(cleanTarget)) {
+                        targetUser = await userDBService.create({
+                            chat_id: cleanTarget,
+                            username: replyUser && String(replyUser.id) === cleanTarget ? (replyUser.username || null) : null,
+                            lang: 'ru'
+                        });
                     }
+
+                    if (!targetUser) {
+                        await ctx.replyWithHTML(
+                            `❌ Пользователь <b>@${cleanTarget}</b> не найден в базе данных.\n` +
+                            `Пользователь должен хотя бы один раз запустить бота (нажать /start).`
+                        );
+                        return next();
+                    }
+
+                    let resolvedDuration = null;
+                    if (durationArg) {
+                        if (MONTH_VARIANTS.includes(durationArg)) {
+                            resolvedDuration = 'month';
+                        } else if (FOREVER_VARIANTS.includes(durationArg)) {
+                            resolvedDuration = 'forever';
+                        } else {
+                            await ctx.replyWithHTML(
+                                `❌ Неизвестный срок: <code>${durationArg}</code>.\n` +
+                                `Используйте: <code>month</code> (на месяц) или <code>forever</code> (навсегда).`
+                            );
+                            return next();
+                        }
+                    }
+
+                    if (resolvedDuration) {
+                        const result = await subscriptionService.grantAccess({
+                            chat_id: targetUser.chat_id,
+                            duration: resolvedDuration
+                        });
+
+                        const durationText = resolvedDuration === 'forever'
+                            ? '♾ Навсегда'
+                            : `🗓 1 месяц (до ${moment(result.expiresAt).format('DD.MM.YYYY HH:mm')})`;
+
+                        await ctx.replyWithHTML(
+                            `✅ <b>Доступ успешно выдан!</b>\n\n` +
+                            `👤 Пользователь: ${result.user.username ? '@' + result.user.username : result.user.chat_id} (<code>${result.user.chat_id}</code>)\n` +
+                            `⏳ Срок: <b>${durationText}</b>` +
+                            (result.inviteLink ? `\n\n🔗 <b>Ссылка-приглашение:</b>\n${result.inviteLink}\n\n<i>(Пользователю также отправлено уведомление в боте)</i>` : '')
+                        );
+                    } else {
+                        const keyboard = [
+                            [
+                                { text: '🗓 На 1 месяц (30 дней)', callback_data: `admin_grant:${targetUser.chat_id}:month` },
+                                { text: '♾ Навсегда', callback_data: `admin_grant:${targetUser.chat_id}:forever` }
+                            ],
+                            [
+                                { text: '❌ Отмена', callback_data: 'admin_grant_cancel' }
+                            ]
+                        ];
+                        await ctx.replyWithHTML(
+                            `👤 <b>Выдача доступа для:</b> ${targetUser.username ? '@' + targetUser.username : targetUser.chat_id} (<code>${targetUser.chat_id}</code>)\n` +
+                            `Текущий статус: ${targetUser.subscriptionStatus === 'active' ? '✅ Активна' : '❌ Не активна'}\n\n` +
+                            `Выберите срок доступа:`,
+                            { reply_markup: { inline_keyboard: keyboard } }
+                        );
+                    }
+                } else if (['/revoke', '/ungrant'].includes(cmd)) {
+                    const reply = message.reply_to_message;
+                    const replyUser = reply && (reply.forward_from || reply.from);
+                    let targetIdentifier = match[1] || (replyUser && String(replyUser.id));
+
+                    if (!targetIdentifier) {
+                        await ctx.replyWithHTML(
+                            `📖 <b>Отзыв доступа:</b>\n<code>/revoke &lt;@username|id&gt;</code>`
+                        );
+                        return next();
+                    }
+
+                    const cleanTarget = targetIdentifier.replace(/^@/, '').trim();
+                    const targetUser = await userDBService.get({
+                        $or: [
+                            { chat_id: cleanTarget },
+                            { username: new RegExp(`^${cleanTarget.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') }
+                        ]
+                    });
+
+                    if (!targetUser) {
+                        await ctx.replyWithHTML(`❌ Пользователь <b>${cleanTarget}</b> не найден в базе данных.`);
+                        return next();
+                    }
+
+                    await subscriptionService.revokeAccess({ chat_id: targetUser.chat_id });
+                    await ctx.replyWithHTML(`🚫 Доступ для ${targetUser.username ? '@' + targetUser.username : targetUser.chat_id} отозван (пользователь исключен из канала).`);
                 }
             }
         }
@@ -159,6 +312,35 @@ const cb = async (ctx, next) => {
                 } catch (e) {
                     answer = `Помилка Stripe: ${e.message}`;
                 }
+            } else if (data === 'admin_grant_cancel') {
+                deleteMessage = true;
+            } else if (data.startsWith('admin_grant:')) {
+                const isAdmin = user && (user.isAdmin || ADMINS.includes(String(user.chat_id)));
+                if (!isAdmin) {
+                    answer = 'У вас немає прав адміністратора';
+                } else {
+                    const parts = data.split(':');
+                    const targetChatId = parts[1];
+                    const duration = parts[2];
+
+                    const result = await subscriptionService.grantAccess({
+                        chat_id: targetChatId,
+                        duration
+                    });
+
+                    const durationText = duration === 'forever'
+                        ? '♾ Назавжди'
+                        : `🗓 1 місяць (до ${moment(result.expiresAt).format('DD.MM.YYYY HH:mm')})`;
+
+                    await ctx.editMessageText(
+                        `✅ <b>Доступ успішно видано!</b>\n\n` +
+                        `👤 Користувач: ${result.user.username ? '@' + result.user.username : result.user.chat_id} (<code>${result.user.chat_id}</code>)\n` +
+                        `⏳ Термін: <b>${durationText}</b>` +
+                        (result.inviteLink ? `\n\n🔗 <b>Посилання-запрошення:</b>\n${result.inviteLink}\n\n<i>(Користувачу також надіслано сповіщення у боті)</i>` : ''),
+                        { parse_mode: 'HTML' }
+                    );
+                    answer = 'Доступ видано!';
+                }
             }
         }
 
@@ -203,8 +385,7 @@ const chatJoinRequest = async (ctx) => {
         const now = new Date();
         const hasActiveSubscription = user &&
             user.subscriptionStatus === 'active' &&
-            user.subscriptionExpiresAt &&
-            new Date(user.subscriptionExpiresAt) > now;
+            (!user.subscriptionExpiresAt || new Date(user.subscriptionExpiresAt) > now);
 
         if (hasActiveSubscription) {
             await ctx.telegram.callApi('approveChatJoinRequest', {

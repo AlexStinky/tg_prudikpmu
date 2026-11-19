@@ -124,6 +124,89 @@ class SubscriptionService {
 
         console.log(`[SubscriptionService] Sent ${daysLeft}-day reminder to ${user.chat_id}`);
     }
+
+    /**
+     * Ручная выдача доступа администратором
+     * @param {Object} params
+     * @param {string} params.chat_id
+     * @param {string} params.duration 'month' | 'forever'
+     * @returns {Promise<{ user: Object, expiresAt: Date|null, inviteLink: string|null }>}
+     */
+    async grantAccess({ chat_id, duration = 'month' }) {
+        let user = await userDBService.get({ chat_id: String(chat_id) });
+        if (!user) {
+            user = await userDBService.create({
+                chat_id: String(chat_id),
+                lang: 'ru'
+            });
+        }
+
+        let newExpiresAt = null;
+        if (duration === 'month') {
+            const baseDate = (user.subscriptionExpiresAt && new Date(user.subscriptionExpiresAt) > new Date())
+                ? new Date(user.subscriptionExpiresAt)
+                : new Date();
+            newExpiresAt = new Date(baseDate.getTime() + 30 * 24 * 60 * 60 * 1000);
+        } else {
+            newExpiresAt = null;
+        }
+
+        const updateData = {
+            subscriptionStatus: 'active',
+            subscriptionExpiresAt: newExpiresAt,
+            lastReminderDays: null,
+            isActive: true
+        };
+
+        user = await userDBService.update({ chat_id: String(chat_id) }, updateData, 'after');
+
+        if (CHANNEL_ID) {
+            await sender.unbanUser(CHANNEL_ID, chat_id);
+        }
+
+        let inviteLink = null;
+        if (CHANNEL_ID) {
+            try {
+                const res = await sender.bot.telegram.callApi('createChatInviteLink', {
+                    chat_id: CHANNEL_ID,
+                    creates_join_request: true,
+                    name: `Manual: ${user.username || chat_id}`
+                });
+                inviteLink = res.invite_link;
+            } catch (err) {
+                console.error('[grantAccess] Error creating invite link:', err.message);
+            }
+        }
+
+        try {
+            const msg = messages.subscriptionGranted(user.lang || 'ru', newExpiresAt, inviteLink);
+            sender.enqueue({
+                chat_id: String(chat_id),
+                message: msg
+            });
+        } catch (e) {
+            console.error('[grantAccess] Error enqueuing message:', e.message);
+        }
+
+        console.log(`[SubscriptionService] Admin granted ${duration} access to ${chat_id} (expires: ${newExpiresAt ? newExpiresAt.toISOString() : 'forever'})`);
+
+        return {
+            user,
+            expiresAt: newExpiresAt,
+            inviteLink
+        };
+    }
+
+    /**
+     * Ручной отзыв доступа администратором
+     */
+    async revokeAccess({ chat_id }) {
+        const user = await userDBService.get({ chat_id: String(chat_id) });
+        if (!user) return null;
+
+        await this.kickUser(user);
+        return user;
+    }
 }
 
 const subscriptionService = new SubscriptionService();

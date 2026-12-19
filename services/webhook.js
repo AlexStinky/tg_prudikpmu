@@ -86,7 +86,7 @@ app.post('/webhook', express.raw({ type: 'application/json' }), async (req, res)
                 break;
             }
 
-            case 'customer.subscription.deleted': {
+            /*case 'customer.subscription.deleted': {
                 const sub = event.data.object;
                 if (sub.cancel_at_period_end) {
                     // У пользователя мог остаться отдельно выданный доступ после окончания подписки.
@@ -105,7 +105,7 @@ app.post('/webhook', express.raw({ type: 'application/json' }), async (req, res)
                     await subscriptionService.kickUser(user);
                 }
                 break;
-            }
+            }*/
 
             case 'invoice.payment_failed': {
                 const invoice = event.data.object;

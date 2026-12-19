@@ -51,6 +51,10 @@ const UserSchema = new Schema({
         type: String,
         default: null
     },
+    paidCheckoutSessionIds: {
+        type: [String],
+        default: []
+    },
     lastReminderDays: {
         type: Number,
         default: null

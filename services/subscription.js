@@ -3,8 +3,47 @@ const { sender } = require('./sender');
 const messages = require('../scripts/messages');
 
 const CHANNEL_ID = process.env.CHANNEL_ID;
+const ACCESS_PERIOD_MS = 30 * 24 * 60 * 60 * 1000;
 
 class SubscriptionService {
+    async applyCheckoutPayment({ chat_id, checkoutSessionId, stripeCustomerId }) {
+        const chatId = String(chat_id);
+        if (!await userDBService.get({ chat_id: chatId })) {
+            await userDBService.update({ chat_id: chatId }, { $setOnInsert: { lang: 'ru' } }, 'after', true);
+        }
+
+        const expiresAt = { $ifNull: ['$subscriptionExpiresAt', null] };
+        const hasUnlimitedAccess = {
+            $and: [{ $eq: ['$subscriptionStatus', 'active'] }, { $eq: [expiresAt, null] }]
+        };
+        const periodStart = {
+            $cond: [
+                { $in: ['$subscriptionStatus', ['active', 'past_due']] },
+                { $max: [expiresAt, '$$NOW'] },
+                '$$NOW'
+            ]
+        };
+        const update = {
+            subscriptionStatus: 'active',
+            subscriptionExpiresAt: { $cond: [hasUnlimitedAccess, null, { $add: [periodStart, ACCESS_PERIOD_MS] }] },
+            stripeSubscriptionId: null,
+            lastReminderDays: null,
+            isActive: true,
+            paidCheckoutSessionIds: {
+                $concatArrays: [{ $ifNull: ['$paidCheckoutSessionIds', []] }, [{ $literal: checkoutSessionId }]]
+            }
+        };
+        if (stripeCustomerId) update.stripeCustomerId = { $literal: stripeCustomerId };
+
+        // Срок и идентификатор платежа записываются атомарно, включая повторную доставку вебхука.
+        const user = await userDBService.update({
+            chat_id: chatId,
+            paidCheckoutSessionIds: { $ne: checkoutSessionId }
+        }, [{ $set: update }], 'after');
+
+        if (user) await this.notifyActivation(user);
+    }
+
     /**
      * Активация или продление подписки пользователю (вызывается из вебхука Stripe)
      */
@@ -17,8 +56,7 @@ class SubscriptionService {
             });
         }
 
-        // Если дата не передана (например, для разового платежа на 30 дней)
-        const newExpiresAt = expiresAt ? new Date(expiresAt) : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+        const newExpiresAt = expiresAt ? new Date(expiresAt) : new Date(Date.now() + ACCESS_PERIOD_MS);
 
         const updateData = {
             subscriptionStatus: 'active',
@@ -30,7 +68,16 @@ class SubscriptionService {
         if (stripeCustomerId) updateData.stripeCustomerId = stripeCustomerId;
         if (stripeSubscriptionId) updateData.stripeSubscriptionId = stripeSubscriptionId;
 
-        await userDBService.update({ chat_id: String(chat_id) }, updateData);
+        user = await userDBService.update({
+            _id: user._id,
+            'paidCheckoutSessionIds.0': { $exists: false }
+        }, updateData, 'after');
+
+        if (user) await this.notifyActivation(user);
+    }
+
+    async notifyActivation(user) {
+        const { chat_id, subscriptionExpiresAt } = user;
 
         // Разбанить в канале на случай, если пользователь был исключен ранее
         if (CHANNEL_ID) {
@@ -53,28 +100,13 @@ class SubscriptionService {
         }
 
         // Отправляем уведомление об успешной оплате и ссылку на канал
-        const msg = messages.subscriptionActivated(user.lang || 'ru', newExpiresAt, inviteLink);
+        const msg = messages.subscriptionActivated(user.lang || 'ru', subscriptionExpiresAt, inviteLink);
         sender.enqueue({
             chat_id: String(chat_id),
             message: msg
         });
 
-        console.log(`[SubscriptionService] Activated subscription for ${chat_id} until ${newExpiresAt}`);
-    }
-
-    /**
-     * Отмена или истечение подписки в Stripe
-     */
-    async cancelSubscription({ chat_id, stripeCustomerId }) {
-        const query = chat_id ? { chat_id: String(chat_id) } : { stripeCustomerId };
-        const user = await userDBService.get(query);
-        if (!user) return;
-
-        await userDBService.update({ _id: user._id }, {
-            subscriptionStatus: 'canceled'
-        });
-
-        console.log(`[SubscriptionService] Canceled subscription for ${user.chat_id}`);
+        console.log(`[SubscriptionService] Activated subscription for ${chat_id} until ${subscriptionExpiresAt}`);
     }
 
     /**
@@ -83,18 +115,31 @@ class SubscriptionService {
     async kickUser(user) {
         if (!CHANNEL_ID) {
             console.warn('[SubscriptionService] CHANNEL_ID is not configured, skipping kick');
-            return;
+            return false;
         }
 
         try {
+            const currentAccess = {
+                _id: user._id,
+                subscriptionStatus: user.subscriptionStatus,
+                subscriptionExpiresAt: user.subscriptionExpiresAt
+            };
+            if (!await userDBService.get(currentAccess)) return false;
+
             // Чтобы кикнуть (а не оставить в вечном бане), делаем ban + unban
-            await sender.banUser(CHANNEL_ID, user.chat_id);
+            if (!await sender.banUser(CHANNEL_ID, user.chat_id)) return false;
             await sender.unbanUser(CHANNEL_ID, user.chat_id);
 
-            await userDBService.update({ _id: user._id }, {
+            const expired = await userDBService.update(currentAccess, {
                 subscriptionStatus: 'expired',
                 joinedChannel: false
             });
+            if (!expired) {
+                // Оплата могла поступить, пока Telegram исключал пользователя.
+                const renewed = await userDBService.get({ _id: user._id, subscriptionStatus: 'active' });
+                if (renewed) await this.notifyActivation(renewed);
+                return false;
+            }
 
             const msg = messages.subscriptionExpired(user.lang || 'ru');
             sender.enqueue({
@@ -103,8 +148,10 @@ class SubscriptionService {
             });
 
             console.log(`[SubscriptionService] Kicked user ${user.chat_id} due to expired subscription`);
+            return true;
         } catch (err) {
             console.error(`[SubscriptionService] Error kicking user ${user.chat_id}:`, err.message);
+            return false;
         }
     }
 
@@ -112,9 +159,15 @@ class SubscriptionService {
      * Отправка напоминания о скором завершении подписки
      */
     async sendReminder(user, daysLeft) {
-        await userDBService.update({ _id: user._id }, {
+        const access = await userDBService.update({
+            _id: user._id,
+            subscriptionStatus: 'active',
+            subscriptionExpiresAt: user.subscriptionExpiresAt,
+            lastReminderDays: { $ne: daysLeft }
+        }, {
             lastReminderDays: daysLeft
         });
+        if (!access) return;
 
         const msg = messages.subscriptionExpiringReminder(user.lang || 'ru', daysLeft, user.subscriptionExpiresAt);
         sender.enqueue({
@@ -146,7 +199,7 @@ class SubscriptionService {
             const baseDate = (user.subscriptionExpiresAt && new Date(user.subscriptionExpiresAt) > new Date())
                 ? new Date(user.subscriptionExpiresAt)
                 : new Date();
-            newExpiresAt = new Date(baseDate.getTime() + 30 * 24 * 60 * 60 * 1000);
+            newExpiresAt = new Date(baseDate.getTime() + ACCESS_PERIOD_MS);
         } else {
             newExpiresAt = null;
         }
@@ -204,8 +257,7 @@ class SubscriptionService {
         const user = await userDBService.get({ chat_id: String(chat_id) });
         if (!user) return null;
 
-        await this.kickUser(user);
-        return user;
+        return this.kickUser(user);
     }
 }
 

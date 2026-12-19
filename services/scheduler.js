@@ -24,8 +24,8 @@ class SchedulerService {
         try {
             // 1. Ищем пользователей, чья подписка уже истекла
             const expiredUsers = await userDBService.getAll({
-                subscriptionStatus: { $in: ['active', 'past_due'] },
-                subscriptionExpiresAt: { $ne: null, $lt: now }
+                subscriptionStatus: { $in: ['active', 'past_due', 'canceled'] },
+                subscriptionExpiresAt: { $ne: null, $lte: now }
             });
 
             for (const user of expiredUsers) {

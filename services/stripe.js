@@ -5,8 +5,7 @@ const stripe = STRIPE_SECRET_KEY ? new Stripe(STRIPE_SECRET_KEY) : null;
 
 class StripeService {
     /**
-     * Создание Checkout-сессии для оплаты подписки.
-     * Поддерживает как рекуррентный режим ('subscription'), так и разовый ('payment').
+     * Создание Checkout-сессии для разовой оплаты доступа.
      */
     async createCheckoutSession({ chat_id, username }) {
         if (!stripe) {
@@ -14,9 +13,12 @@ class StripeService {
         }
 
         const priceId = process.env.STRIPE_PRICE_ID;
+        if (!priceId) {
+            throw new Error('STRIPE_PRICE_ID is not configured in .env');
+        }
+
         const successUrl = process.env.STRIPE_SUCCESS_URL || 'https://t.me';
         const cancelUrl = process.env.STRIPE_CANCEL_URL || 'https://t.me';
-        const mode = process.env.STRIPE_CHECKOUT_MODE || 'subscription'; // 'subscription' or 'payment'
 
         const sessionPayload = {
             line_items: [
@@ -25,7 +27,7 @@ class StripeService {
                     quantity: 1,
                 },
             ],
-            mode,
+            mode: 'payment',
             success_url: `${successUrl}?session_id={CHECKOUT_SESSION_ID}`,
             cancel_url: cancelUrl,
             client_reference_id: String(chat_id),
@@ -34,15 +36,6 @@ class StripeService {
                 username: username || ''
             }
         };
-
-        if (mode === 'subscription') {
-            sessionPayload.subscription_data = {
-                metadata: {
-                    chat_id: String(chat_id),
-                    username: username || ''
-                }
-            };
-        }
 
         const session = await stripe.checkout.sessions.create(sessionPayload);
         return session.url;

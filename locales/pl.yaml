@@ -30,9 +30,9 @@ subscription_status_none: |
   Wykup subskrypcję, aby uzyskać dostęp do prywatnego kanału.
 
 subscription_checkout_message: |
-  🔐 <b>Płatność za subskrypcję</b>
+  🔐 <b>Dostęp na 30 dni</b>
   
-  Aby opłacić subskrypcję, kliknij w poniższy bezpieczny link Stripe:
+  Jednorazowa płatność przez Stripe. Dostęp nie odnawia się automatycznie.
 
 subscription_checkout_button: '💳 Przejdź do płatności'
 

@@ -30,9 +30,9 @@ subscription_status_none: |
   Subscribe to get access to our private community.
 
 subscription_checkout_message: |
-  🔐 <b>Subscribe via Stripe</b>
+  🔐 <b>30 days of access</b>
   
-  Click the button below to proceed to secure Stripe Checkout:
+  One-time payment via Stripe. Access does not renew automatically.
 
 subscription_checkout_button: '💳 Proceed to Payment'
 

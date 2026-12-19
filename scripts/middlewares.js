@@ -1,5 +1,6 @@
 const moment = require('moment');
 const messages = require('./messages');
+const { handleStripeAdminCommand } = require('./stripeAdmin');
 
 const { sender } = require('../services/sender');
 const { userDBService } = require('../services/db');
@@ -92,7 +93,9 @@ const commands = async (ctx, next) => {
             if (user && (user.isAdmin || ADMINS.includes(String(user.chat_id)))) {
                 const cmd = match[0].toLowerCase();
 
-                if (cmd === '/admin') {
+                if (cmd === '/stripe_renewals' || cmd === '/stripe_stop_renewals') {
+                    await handleStripeAdminCommand(ctx, cmd, text.trim().split(/\s+/).slice(1));
+                } else if (cmd === '/admin') {
                     if (!match[1]) {
                         await ctx.reply('Використання: /admin <chat_id|username>');
                     } else {
@@ -254,8 +257,12 @@ const commands = async (ctx, next) => {
                         return next();
                     }
 
-                    await subscriptionService.revokeAccess({ chat_id: targetUser.chat_id });
-                    await ctx.replyWithHTML(`🚫 Доступ для ${targetUser.username ? '@' + targetUser.username : targetUser.chat_id} отозван (пользователь исключен из канала).`);
+                    const revoked = await subscriptionService.revokeAccess({ chat_id: targetUser.chat_id });
+                    if (revoked) {
+                        await ctx.replyWithHTML(`🚫 Доступ для ${targetUser.username ? '@' + targetUser.username : targetUser.chat_id} отозван (пользователь исключен из канала).`);
+                    } else {
+                        await ctx.reply('Не удалось отозвать доступ. Проверьте права бота в канале и повторите команду.');
+                    }
                 }
             }
         }

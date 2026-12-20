@@ -39,7 +39,7 @@ subscription_checkout_button: '💳 Przejdź do płatności'
 recurring_option: 'Odnawiaj automatycznie co miesiąc'
 recurring_checkout_message: |
   🔄 <b>Automatyczne odnawianie co miesiąc</b>
-  Stripe pokaże kwotę i datę pierwszej płatności. Subskrypcją możesz zarządzać w Stripe.
+  Pierwsza płatność jest pobierana przy zakupie. Stripe pokaże kwotę i warunki odnawiania.
 recurring_manage_button: 'Odnów subskrypcję lub zarządzaj nią'
 recurring_invoice_button: 'Opłać bieżący rachunek'
 recurring_manage_message: 'Otwórz subskrypcję w Stripe, aby sprawdzić kolejną płatność, wznowić automatyczne odnawianie lub zmienić metodę płatności.'

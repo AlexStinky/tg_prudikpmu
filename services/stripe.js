@@ -6,6 +6,7 @@ const stripe = STRIPE_SECRET_KEY ? new Stripe(STRIPE_SECRET_KEY) : null;
 const ONE_TIME_PRICE_ID = 'price_1UoUh6I6NTcwZaBt0vIPtQyS';
 const RECURRING_PRICE_ID = 'price_1UWGobI6NTcwZaBtna532tRR';
 const RECURRING_SOURCE = 'telegram_opt_in';
+const RECURRING_BILLING_START = 'immediate';
 const ENDED_STATUSES = new Set(['canceled', 'incomplete_expired']);
 
 function invoiceSubscriptionId(invoice) {
@@ -55,17 +56,9 @@ class StripeService {
 
         if (mode === 'subscription') {
             sessionPayload.metadata.source = RECURRING_SOURCE;
+            sessionPayload.metadata.billing_start = RECURRING_BILLING_START;
             sessionPayload.subscription_data = { metadata: sessionPayload.metadata };
             if (user.stripeCustomerId) sessionPayload.customer = user.stripeCustomerId;
-
-            const prepaidUntil = user.subscriptionStatus === 'active' && new Date(user.subscriptionExpiresAt).getTime();
-            const remaining = prepaidUntil - Date.now();
-            if (remaining >= 49 * 60 * 60 * 1000) {
-                sessionPayload.subscription_data.trial_end = Math.ceil(prepaidUntil / 1000);
-            } else if (remaining > 0) {
-                sessionPayload.subscription_data.billing_cycle_anchor = Math.ceil(prepaidUntil / 1000);
-                sessionPayload.subscription_data.proration_behavior = 'none';
-            }
         }
 
         try {
@@ -111,7 +104,22 @@ class StripeService {
         const pending = await this.getSavedCheckout(user.stripeRecurringCheckoutId);
         const existing = await this.getSubscriptionLink(pending?.subscription || user.stripeSubscriptionId);
         if (existing) return { billing: existing };
-        if (pending?.status === 'open') return { url: pending.url };
+        if (pending?.status === 'open') {
+            if (pending.metadata?.billing_start === RECURRING_BILLING_START) return { url: pending.url };
+
+            // Older links can still offer a trial. Expire them before showing a replacement.
+            try {
+                await stripe.checkout.sessions.expire(pending.id);
+            } catch (error) {
+                const latest = await this.getSavedCheckout(pending.id);
+                if (latest?.status === 'complete') {
+                    const billing = await this.getSubscriptionLink(latest.subscription);
+                    if (billing) return { billing };
+                    throw error;
+                }
+                if (latest && latest.status !== 'expired') throw error;
+            }
+        }
 
         const session = await this.createCheckoutSession(user, 'subscription');
         const saved = await userDBService.update({

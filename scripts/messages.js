@@ -133,7 +133,7 @@ const paymentOptions = (lang, recurring = false, message_id = null) => paymentMe
     recurring ? 'recurring_checkout_message' : 'subscription_checkout_message',
     [
         [{
-            text: `${recurring ? '☑️' : '⬜'} ${i18n.t(lang, 'recurring_option')}`,
+            text: `${recurring ? '✅' : '⬜'} ${i18n.t(lang, 'recurring_option')}`,
             callback_data: recurring ? 'sub_one_time' : 'sub_recurring'
         }],
         [{

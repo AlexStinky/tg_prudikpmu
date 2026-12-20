@@ -39,7 +39,7 @@ subscription_checkout_button: '💳 Proceed to Payment'
 recurring_option: 'Renew automatically every month'
 recurring_checkout_message: |
   🔄 <b>Monthly auto-renewal</b>
-  Stripe will show the amount and date of the first charge. You can manage the subscription in Stripe.
+  The first payment is due at checkout. Stripe will show the amount and renewal terms.
 recurring_manage_button: 'Renew or manage subscription'
 recurring_invoice_button: 'Pay current invoice'
 recurring_manage_message: 'Open your subscription in Stripe to check the next payment, resume automatic renewal, or update your payment method.'

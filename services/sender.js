@@ -42,11 +42,7 @@ class Sender {
                 message.extra.message_thread_id = message_thread_id;
             }
 
-            this.queue.add(async () => {
-                const res = await this.sendMessage(chat_id, message);
-
-                if (res) { }
-            });
+            return this.queue.add(() => this.sendMessage(chat_id, message));
         }
     }
 

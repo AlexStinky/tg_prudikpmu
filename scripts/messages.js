@@ -115,27 +115,48 @@ const subscriptionStatus = (lang, user, message_id = null) => {
     };
 };
 
-const checkoutLink = (lang, checkoutUrl, message_id = null) => {
+const paymentMessage = (lang, key, inline_keyboard, message_id) => {
     return {
         type: message_id ? 'edit_text' : 'text',
         message_id,
-        text: i18n.t(lang, 'subscription_checkout_message'),
+        text: i18n.t(lang, key),
         extra: {
             reply_markup: {
-                inline_keyboard: [
-                    [{
-                        text: i18n.t(lang, 'subscription_checkout_button'),
-                        url: checkoutUrl
-                    }],
-                    [{
-                        text: i18n.t(lang, 'back_button'),
-                        callback_data: 'cancel'
-                    }]
-                ]
+                inline_keyboard: [...inline_keyboard, [{ text: i18n.t(lang, 'back_button'), callback_data: 'cancel' }]]
             }
         }
     };
 };
+
+const paymentOptions = (lang, recurring = false, message_id = null) => paymentMessage(
+    lang,
+    recurring ? 'recurring_checkout_message' : 'subscription_checkout_message',
+    [
+        [{
+            text: `${recurring ? '☑️' : '⬜'} ${i18n.t(lang, 'recurring_option')}`,
+            callback_data: recurring ? 'sub_one_time' : 'sub_recurring'
+        }],
+        [{
+            text: i18n.t(lang, 'subscription_checkout_button'),
+            callback_data: recurring ? 'sub_checkout_subscription' : 'sub_checkout_payment'
+        }]
+    ],
+    message_id
+);
+
+const checkoutLink = (lang, url, recurring = false, message_id = null) => paymentMessage(
+    lang,
+    recurring ? 'recurring_checkout_message' : 'subscription_checkout_message',
+    [[{ text: i18n.t(lang, 'subscription_checkout_button'), url }]],
+    message_id
+);
+
+const billingLink = (lang, { url, invoice }, message_id = null) => paymentMessage(
+    lang,
+    invoice ? 'recurring_payment_failed' : 'recurring_manage_message',
+    [[{ text: i18n.t(lang, invoice ? 'recurring_invoice_button' : 'recurring_manage_button'), url }]],
+    message_id
+);
 
 const subscriptionActivated = (lang, expiresAt, inviteLink) => {
     return {
@@ -177,10 +198,10 @@ const subscriptionGranted = (lang, expiresAt, inviteLink) => {
     };
 };
 
-const subscriptionExpiringReminder = (lang, days, expiresAt) => {
+const subscriptionExpiringReminder = (lang, days, expiresAt, recurring = false) => {
     return {
         type: 'text',
-        text: i18n.t(lang, 'subscription_reminder_title', {
+        text: i18n.t(lang, recurring ? 'recurring_reminder_title' : 'subscription_reminder_title', {
             days,
             expiresAt: formatDate(expiresAt)
         }),
@@ -188,8 +209,8 @@ const subscriptionExpiringReminder = (lang, days, expiresAt) => {
             reply_markup: {
                 inline_keyboard: [
                     [{
-                        text: i18n.t(lang, 'renew_button'),
-                        callback_data: 'sub_pay'
+                        text: i18n.t(lang, recurring ? 'recurring_manage_button' : 'renew_button'),
+                        callback_data: recurring ? 'sub_manage' : 'sub_pay'
                     }]
                 ]
             }
@@ -197,7 +218,7 @@ const subscriptionExpiringReminder = (lang, days, expiresAt) => {
     };
 };
 
-const subscriptionExpired = (lang) => {
+const subscriptionExpired = (lang, recurring = false) => {
     return {
         type: 'text',
         text: i18n.t(lang, 'subscription_expired_title'),
@@ -205,14 +226,32 @@ const subscriptionExpired = (lang) => {
             reply_markup: {
                 inline_keyboard: [
                     [{
-                        text: i18n.t(lang, 'subscribe_button'),
-                        callback_data: 'sub_pay'
+                        text: i18n.t(lang, recurring ? 'recurring_manage_button' : 'subscribe_button'),
+                        callback_data: recurring ? 'sub_manage' : 'sub_pay'
                     }]
                 ]
             }
         }
     };
 };
+
+const recurringPaymentFailed = (lang) => ({
+    type: 'text',
+    text: i18n.t(lang, 'recurring_payment_failed'),
+    extra: { reply_markup: { inline_keyboard: [[{
+        text: i18n.t(lang, 'recurring_manage_button'),
+        callback_data: 'sub_manage'
+    }]] } }
+});
+
+const channelAccessReminder = (lang, inviteLink) => ({
+    type: 'text',
+    text: i18n.t(lang, inviteLink ? 'channel_access_reminder' : 'channel_access_restricted'),
+    extra: inviteLink ? { reply_markup: { inline_keyboard: [[{
+        text: i18n.t(lang, 'channel_join_button'),
+        url: inviteLink
+    }]] } } : {}
+});
 
 const chooseLanguage = (lang, message_id = null) => {
     return {
@@ -250,10 +289,14 @@ module.exports = {
     formatExpiresAt,
     start,
     subscriptionStatus,
+    paymentOptions,
     checkoutLink,
+    billingLink,
     chooseLanguage,
     subscriptionActivated,
     subscriptionGranted,
     subscriptionExpiringReminder,
-    subscriptionExpired
+    subscriptionExpired,
+    recurringPaymentFailed,
+    channelAccessReminder
 };

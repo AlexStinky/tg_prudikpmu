@@ -1,5 +1,6 @@
 const { userDBService } = require('./db');
 const { sender } = require('./sender');
+const { stripe, invoiceSubscriptionId } = require('./stripe');
 const messages = require('../scripts/messages');
 
 const CHANNEL_ID = process.env.CHANNEL_ID;
@@ -26,14 +27,17 @@ class SubscriptionService {
         const update = {
             subscriptionStatus: 'active',
             subscriptionExpiresAt: { $cond: [hasUnlimitedAccess, null, { $add: [periodStart, ACCESS_PERIOD_MS] }] },
-            stripeSubscriptionId: null,
             lastReminderDays: null,
             isActive: true,
             paidCheckoutSessionIds: {
                 $concatArrays: [{ $ifNull: ['$paidCheckoutSessionIds', []] }, [{ $literal: checkoutSessionId }]]
             }
         };
-        if (stripeCustomerId) update.stripeCustomerId = { $literal: stripeCustomerId };
+        if (stripeCustomerId) {
+            update.stripeCustomerId = {
+                $cond: [{ $ifNull: ['$stripeSubscriptionId', false] }, '$stripeCustomerId', { $literal: stripeCustomerId }]
+            };
+        }
 
         // Срок и идентификатор платежа записываются атомарно, включая повторную доставку вебхука.
         const user = await userDBService.update({
@@ -42,6 +46,74 @@ class SubscriptionService {
         }, [{ $set: update }], 'after');
 
         if (user) await this.notifyActivation(user);
+    }
+
+    async attachRecurringSubscription({ id, client_reference_id, subscription, customer }) {
+        await userDBService.update({
+            chat_id: client_reference_id,
+            stripeRecurringCheckoutId: id,
+            stripeSubscriptionId: { $ne: subscription }
+        }, {
+            stripeSubscriptionId: subscription,
+            stripeCustomerId: customer,
+            stripeRecurringPaidThrough: null,
+            stripeFailedInvoiceId: null
+        });
+    }
+
+    async applyPaidInvoice(invoice) {
+        const subscriptionId = invoiceSubscriptionId(invoice);
+        if (!subscriptionId || invoice.status !== 'paid' || !(invoice.amount_paid > 0)) return;
+        const user = await userDBService.get({ stripeSubscriptionId: subscriptionId, stripeRecurringCheckoutId: { $ne: null } });
+        if (!user) return;
+
+        const lines = invoice.lines;
+        const items = lines?.has_more ? stripe.invoices.listLineItems(invoice.id, { limit: 100 }) : (lines?.data || []);
+        let end = 0;
+        for await (const line of items) {
+            const details = line.parent?.subscription_item_details;
+            if (details ? !details.proration : line.type === 'subscription' && !line.proration) {
+                end = Math.max(end, line.period.end);
+            }
+        }
+        if (end) await this.applyRecurringPayment(subscriptionId, new Date(end * 1000));
+    }
+
+    async applyRecurringPayment(subscriptionId, paidThrough) {
+        if (paidThrough <= new Date()) return;
+
+        const expiresAt = { $ifNull: ['$subscriptionExpiresAt', null] };
+        const user = await userDBService.update({
+            stripeSubscriptionId: subscriptionId,
+            $or: [{ stripeRecurringPaidThrough: null }, { stripeRecurringPaidThrough: { $lt: paidThrough } }]
+        }, [{ $set: {
+            subscriptionStatus: 'active',
+            subscriptionExpiresAt: {
+                $cond: [
+                    { $and: [{ $eq: ['$subscriptionStatus', 'active'] }, { $eq: [expiresAt, null] }] },
+                    null,
+                    { $max: [expiresAt, paidThrough] }
+                ]
+            },
+            stripeRecurringPaidThrough: paidThrough,
+            stripeFailedInvoiceId: null,
+            lastReminderDays: null,
+            isActive: true
+        } }], 'after');
+
+        if (user) await this.notifyActivation(user);
+    }
+
+    async notifyFailedRecurringPayment(subscriptionId, invoiceId) {
+        const user = await userDBService.update({
+            stripeSubscriptionId: subscriptionId,
+            stripeFailedInvoiceId: { $ne: invoiceId }
+        }, { stripeFailedInvoiceId: invoiceId }, 'after');
+
+        if (user) sender.enqueue({
+            chat_id: user.chat_id,
+            message: messages.recurringPaymentFailed(user.lang || 'ru')
+        });
     }
 
     /**
@@ -70,6 +142,7 @@ class SubscriptionService {
 
         user = await userDBService.update({
             _id: user._id,
+            stripeRecurringCheckoutId: null,
             'paidCheckoutSessionIds.0': { $exists: false }
         }, updateData, 'after');
 
@@ -141,7 +214,7 @@ class SubscriptionService {
                 return false;
             }
 
-            const msg = messages.subscriptionExpired(user.lang || 'ru');
+            const msg = messages.subscriptionExpired(user.lang || 'ru', Boolean(user.stripeSubscriptionId));
             sender.enqueue({
                 chat_id: user.chat_id,
                 message: msg
@@ -169,7 +242,9 @@ class SubscriptionService {
         });
         if (!access) return;
 
-        const msg = messages.subscriptionExpiringReminder(user.lang || 'ru', daysLeft, user.subscriptionExpiresAt);
+        const msg = messages.subscriptionExpiringReminder(
+            user.lang || 'ru', daysLeft, user.subscriptionExpiresAt, Boolean(user.stripeSubscriptionId)
+        );
         sender.enqueue({
             chat_id: user.chat_id,
             message: msg

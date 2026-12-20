@@ -1,5 +1,5 @@
 const express = require('express');
-const { stripe } = require('./stripe');
+const { stripe, stripeService, RECURRING_SOURCE, invoiceSubscriptionId } = require('./stripe');
 const { subscriptionService } = require('./subscription');
 const { userDBService } = require('./db');
 
@@ -34,7 +34,20 @@ app.post('/webhook', express.raw({ type: 'application/json' }), async (req, res)
             case 'checkout.session.async_payment_succeeded': {
                 const session = event.data.object;
                 const chatId = session.metadata?.chat_id;
-                if (!chatId || session.client_reference_id !== chatId || session.payment_status !== 'paid') break;
+                if (!chatId || session.client_reference_id !== chatId) break;
+
+                if (session.mode === 'subscription' && session.subscription && session.metadata.source === RECURRING_SOURCE) {
+                    await subscriptionService.attachRecurringSubscription(session);
+                    if (session.payment_status === 'paid') {
+                        const invoice = session.invoice
+                            ? await stripe.invoices.retrieve(session.invoice)
+                            : (await stripeService.getSubscription(session.subscription)).latest_invoice;
+                        if (invoice) await subscriptionService.applyPaidInvoice(invoice);
+                    }
+                    break;
+                }
+
+                if (session.payment_status !== 'paid') break;
 
                 if (session.mode === 'payment') {
                     await subscriptionService.applyCheckoutPayment({
@@ -57,6 +70,7 @@ app.post('/webhook', express.raw({ type: 'application/json' }), async (req, res)
 
             case 'customer.subscription.updated': {
                 const sub = event.data.object;
+                if (sub.metadata?.source === RECURRING_SOURCE) break;
                 const user = await userDBService.get({ stripeSubscriptionId: sub.id });
 
                 if (user) {
@@ -107,12 +121,26 @@ app.post('/webhook', express.raw({ type: 'application/json' }), async (req, res)
                 break;
             }*/
 
-            case 'invoice.payment_failed': {
+            case 'invoice.paid': {
+                await subscriptionService.applyPaidInvoice(event.data.object);
+                break;
+            }
+
+            case 'invoice.payment_failed':
+            case 'invoice.payment_action_required': {
                 const invoice = event.data.object;
-                const subscriptionId = invoice.subscription ?? invoice.parent?.subscription_details?.subscription;
+                const subscriptionId = invoiceSubscriptionId(invoice);
                 if (!subscriptionId) break;
 
-                await userDBService.update({ stripeSubscriptionId: subscriptionId }, { subscriptionStatus: 'past_due' });
+                const user = await userDBService.get({ stripeSubscriptionId: subscriptionId });
+                if (user?.stripeRecurringCheckoutId) {
+                    const current = await stripe.invoices.retrieve(invoice.id);
+                    if (current.status === 'open') {
+                        await subscriptionService.notifyFailedRecurringPayment(subscriptionId, invoice.id);
+                    }
+                } else if (user && event.type === 'invoice.payment_failed') {
+                    await userDBService.update({ stripeSubscriptionId: subscriptionId }, { subscriptionStatus: 'past_due' });
+                }
                 break;
             }
 

@@ -51,6 +51,18 @@ const UserSchema = new Schema({
         type: String,
         default: null
     },
+    stripeRecurringCheckoutId: {
+        type: String,
+        default: null
+    },
+    stripeRecurringPaidThrough: {
+        type: Date,
+        default: null
+    },
+    stripeFailedInvoiceId: {
+        type: String,
+        default: null
+    },
     paidCheckoutSessionIds: {
         type: [String],
         default: []

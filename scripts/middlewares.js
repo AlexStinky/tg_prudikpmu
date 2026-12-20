@@ -1,6 +1,6 @@
 const moment = require('moment');
 const messages = require('./messages');
-const { handleStripeAdminCommand } = require('./stripeAdmin');
+const { notifyMissingChannelMembers } = require('./channelAdmin');
 
 const { sender } = require('../services/sender');
 const { userDBService } = require('../services/db');
@@ -10,6 +10,27 @@ const { subscriptionService } = require('../services/subscription');
 const ADMINS = process.env.ADMINS ? process.env.ADMINS.split(',') : [];
 
 const LANGUAGES = /^(ru|en|pl)$/;
+const PAYMENT_ACTIONS = new Set(['sub_pay', 'sub_one_time', 'sub_recurring', 'sub_checkout_payment', 'sub_checkout_subscription', 'sub_manage']);
+
+async function paymentScreen(user, action = 'sub_pay', messageId = null) {
+    if (action === 'sub_checkout_subscription') {
+        const result = await stripeService.startRecurringCheckout(user);
+        return result.billing
+            ? messages.billingLink(user.lang, result.billing, messageId)
+            : messages.checkoutLink(user.lang, result.url, true, messageId);
+    }
+
+    const billing = await stripeService.getRenewalLink(user, action === 'sub_manage');
+    if (billing) return messages.billingLink(user.lang, billing, action === 'sub_manage' ? null : messageId);
+    if (action === 'sub_manage') return null;
+
+    if (action === 'sub_checkout_payment') {
+        const session = await stripeService.createCheckoutSession(user);
+        return messages.checkoutLink(user.lang, session.url, false, messageId);
+    }
+
+    return messages.paymentOptions(user.lang, action === 'sub_recurring', messageId);
+}
 
 const start = async (ctx, next) => {
     const { message } = ctx.update.callback_query || ctx.update;
@@ -70,11 +91,7 @@ const commands = async (ctx, next) => {
                 response_message = messages.subscriptionStatus(user.lang, user);
             } else if (match[0] === '/subscribe' || match[0] === '/pay') {
                 try {
-                    const checkoutUrl = await stripeService.createCheckoutSession({
-                        chat_id: user.chat_id,
-                        username: user.username
-                    });
-                    response_message = messages.checkoutLink(user.lang, checkoutUrl);
+                    response_message = await paymentScreen(user);
                 } catch (e) {
                     await ctx.reply(`Помилка формування посилання: ${e.message}`);
                 }
@@ -93,8 +110,8 @@ const commands = async (ctx, next) => {
             if (user && (user.isAdmin || ADMINS.includes(String(user.chat_id)))) {
                 const cmd = match[0].toLowerCase();
 
-                if (cmd === '/stripe_renewals' || cmd === '/stripe_stop_renewals') {
-                    await handleStripeAdminCommand(ctx, cmd, text.trim().split(/\s+/).slice(1));
+                if (cmd === '/notify_channel' && text.trim().toLowerCase() === cmd) {
+                    await notifyMissingChannelMembers(ctx);
                 } else if (cmd === '/admin') {
                     if (!match[1]) {
                         await ctx.reply('Використання: /admin <chat_id|username>');
@@ -309,13 +326,10 @@ const cb = async (ctx, next) => {
                 }
             } else if (data === 'sub_status') {
                 response_message = messages.subscriptionStatus(user.lang, user, message_id);
-            } else if (data === 'sub_pay') {
+            } else if (PAYMENT_ACTIONS.has(data)) {
                 try {
-                    const checkoutUrl = await stripeService.createCheckoutSession({
-                        chat_id: user.chat_id,
-                        username: user.username
-                    });
-                    response_message = messages.checkoutLink(user.lang, checkoutUrl, message_id);
+                    response_message = await paymentScreen(user, data, message_id);
+                    if (!response_message) answer = messages.text(user.lang, 'recurring_unavailable');
                 } catch (e) {
                     answer = `Помилка Stripe: ${e.message}`;
                 }

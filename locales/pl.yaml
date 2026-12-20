@@ -36,6 +36,20 @@ subscription_checkout_message: |
 
 subscription_checkout_button: '💳 Przejdź do płatności'
 
+recurring_option: 'Odnawiaj automatycznie co miesiąc'
+recurring_checkout_message: |
+  🔄 <b>Automatyczne odnawianie co miesiąc</b>
+  Stripe pokaże kwotę i datę pierwszej płatności. Subskrypcją możesz zarządzać w Stripe.
+recurring_manage_button: 'Odnów subskrypcję lub zarządzaj nią'
+recurring_invoice_button: 'Opłać bieżący rachunek'
+recurring_manage_message: 'Otwórz subskrypcję w Stripe, aby sprawdzić kolejną płatność, wznowić automatyczne odnawianie lub zmienić metodę płatności.'
+recurring_reminder_title: 'Bieżący okres kończy się ${expiresAt}. Sprawdź kolejną płatność i ustawienia odnawiania w Stripe.'
+recurring_payment_failed: 'Płatność za subskrypcję wymaga uwagi. Otwórz Stripe, aby ją dokończyć lub zmienić metodę płatności.'
+recurring_unavailable: 'Nie udało się otworzyć bieżącej subskrypcji. Sprawdź status w menu bota.'
+channel_access_reminder: 'Masz aktywny dostęp do prywatnego kanału. Kliknij przycisk, aby wysłać prośbę o dołączenie.'
+channel_access_restricted: 'Twoja subskrypcja jest aktywna, a dostęp do kanału jest ograniczony. Skontaktuj się z administratorem kanału, aby odzyskać dostęp.'
+channel_join_button: 'Dołącz do kanału'
+
 subscription_activated_title: |
   🎉 <b>Płatność zakończona sukcesem!</b>
   

@@ -41,7 +41,7 @@ app.post('/webhook', express.raw({ type: 'application/json' }), async (req, res)
                     if (session.payment_status === 'paid') {
                         const invoice = session.invoice
                             ? await stripe.invoices.retrieve(session.invoice)
-                            : (await stripeService.getSubscription(session.subscription)).latest_invoice;
+                            : (await stripeService.getSubscription(session.subscription))?.latest_invoice;
                         if (invoice) await subscriptionService.applyPaidInvoice(invoice);
                     }
                     break;

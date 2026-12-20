@@ -12,6 +12,16 @@ function invoiceSubscriptionId(invoice) {
     return invoice.subscription ?? invoice.parent?.subscription_details?.subscription;
 }
 
+async function retrieveExisting(request) {
+    try {
+        return await request();
+    } catch (error) {
+        // Test objects are invisible to Live keys and vice versa.
+        if (error.code === 'resource_missing') return null;
+        throw error;
+    }
+}
+
 class StripeService {
     /**
      * Создание Checkout-сессии с выбранным способом оплаты.
@@ -58,22 +68,26 @@ class StripeService {
             }
         }
 
-        return stripe.checkout.sessions.create(sessionPayload);
+        try {
+            return await stripe.checkout.sessions.create(sessionPayload);
+        } catch (error) {
+            if (!sessionPayload.customer || error.code !== 'resource_missing' || error.param !== 'customer') throw error;
+            delete sessionPayload.customer;
+            return stripe.checkout.sessions.create(sessionPayload);
+        }
     }
 
     async getRenewalLink(user, includeEnded = false) {
         if (!user.stripeSubscriptionId && !user.stripeRecurringCheckoutId) return null;
         if (!stripe) throw new Error('Stripe is not configured');
 
-        let subscriptionId = user.stripeSubscriptionId;
-        if (user.stripeRecurringCheckoutId) {
-            const session = await stripe.checkout.sessions.retrieve(user.stripeRecurringCheckoutId);
-            if (session.subscription) subscriptionId = session.subscription;
-        }
-        if (!subscriptionId) return null;
+        const session = await this.getSavedCheckout(user.stripeRecurringCheckoutId);
+        return this.getSubscriptionLink(session?.subscription || user.stripeSubscriptionId, includeEnded);
+    }
 
+    async getSubscriptionLink(subscriptionId, includeEnded = false) {
         const subscription = await this.getSubscription(subscriptionId);
-        if (!includeEnded && ENDED_STATUSES.has(subscription.status)) return null;
+        if (!subscription || (!includeEnded && ENDED_STATUSES.has(subscription.status))) return null;
 
         const invoice = subscription.latest_invoice;
         if (invoice?.status === 'open' && invoice.hosted_invoice_url) {
@@ -82,18 +96,22 @@ class StripeService {
         return { url: await this.createPortalSession(subscription.customer, process.env.STRIPE_SUCCESS_URL) };
     }
 
+    async getSavedCheckout(sessionId) {
+        if (!sessionId) return null;
+        return retrieveExisting(() => stripe.checkout.sessions.retrieve(sessionId));
+    }
+
     async getSubscription(subscriptionId) {
-        return stripe.subscriptions.retrieve(subscriptionId, { expand: ['latest_invoice'] });
+        if (!subscriptionId) return null;
+        return retrieveExisting(() => stripe.subscriptions.retrieve(subscriptionId, { expand: ['latest_invoice'] }));
     }
 
     async startRecurringCheckout(user) {
-        const existing = await this.getRenewalLink(user);
+        if (!stripe) throw new Error('Stripe is not configured');
+        const pending = await this.getSavedCheckout(user.stripeRecurringCheckoutId);
+        const existing = await this.getSubscriptionLink(pending?.subscription || user.stripeSubscriptionId);
         if (existing) return { billing: existing };
-
-        if (user.stripeRecurringCheckoutId) {
-            const pending = await stripe.checkout.sessions.retrieve(user.stripeRecurringCheckoutId);
-            if (pending.status === 'open') return { url: pending.url };
-        }
+        if (pending?.status === 'open') return { url: pending.url };
 
         const session = await this.createCheckoutSession(user, 'subscription');
         const saved = await userDBService.update({

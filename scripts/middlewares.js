@@ -22,7 +22,6 @@ async function paymentScreen(user, action = 'sub_pay', messageId = null) {
 
     const billing = await stripeService.getRenewalLink(user, action === 'sub_manage');
     if (billing) return messages.billingLink(user.lang, billing, action === 'sub_manage' ? null : messageId);
-    if (action === 'sub_manage') return null;
 
     if (action === 'sub_checkout_payment') {
         const session = await stripeService.createCheckoutSession(user);
@@ -329,7 +328,6 @@ const cb = async (ctx, next) => {
             } else if (PAYMENT_ACTIONS.has(data)) {
                 try {
                     response_message = await paymentScreen(user, data, message_id);
-                    if (!response_message) answer = messages.text(user.lang, 'recurring_unavailable');
                 } catch (e) {
                     answer = `Помилка Stripe: ${e.message}`;
                 }

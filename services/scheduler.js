@@ -33,8 +33,8 @@ class SchedulerService {
                 if (user.stripeRecurringCheckoutId && user.stripeSubscriptionId) {
                     try {
                         const subscription = await stripeService.getSubscription(user.stripeSubscriptionId);
-                        const invoice = subscription.latest_invoice;
-                        if (subscription.status === 'active' && invoice?.status === 'draft' && invoice.auto_advance) continue;
+                        const invoice = subscription?.latest_invoice;
+                        if (subscription?.status === 'active' && invoice?.status === 'draft' && invoice.auto_advance) continue;
                         if (invoice?.status === 'paid') await subscriptionService.applyPaidInvoice(invoice);
                     } catch (error) {
                         console.error('[SchedulerService] Error checking Stripe renewal:', error.message);

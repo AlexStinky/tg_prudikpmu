@@ -3,7 +3,7 @@ const { userDBService } = require('./db');
 
 const STRIPE_SECRET_KEY = process.env.STRIPE_SECRET_KEY;
 const stripe = STRIPE_SECRET_KEY ? new Stripe(STRIPE_SECRET_KEY) : null;
-const ONE_TIME_PRICE_ID = 'price_1UoUENI6NTcwZaBtLjRPWq2q';
+const ONE_TIME_PRICE_ID = 'price_1UoUh6I6NTcwZaBt0vIPtQyS';
 const RECURRING_PRICE_ID = 'price_1UWGobI6NTcwZaBtna532tRR';
 const RECURRING_SOURCE = 'telegram_opt_in';
 const ENDED_STATUSES = new Set(['canceled', 'incomplete_expired']);
